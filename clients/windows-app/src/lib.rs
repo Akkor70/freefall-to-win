@@ -16,6 +16,7 @@
 //! from any OS with `make check-windows`).
 
 pub mod hotkey;
+pub mod keys;
 pub mod settings;
 pub mod task;
 

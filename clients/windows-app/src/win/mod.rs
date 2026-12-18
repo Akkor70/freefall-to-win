@@ -32,7 +32,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
 
 use crate::settings::{self, MODES, Settings};
-use crate::{hotkey, task};
+use crate::{hotkey, keys, task};
+
+mod creds;
 
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_WAKE: u32 = WM_APP + 2;
@@ -45,11 +47,14 @@ const ID_RUN: usize = 104;
 const ID_STOP: usize = 105;
 const ID_LOG: usize = 106;
 const ID_STATUS: usize = 107;
+const ID_PROVIDER: usize = 108;
+const ID_KEY: usize = 109;
+const ID_SAVE_KEY: usize = 110;
 const MENU_OPEN: usize = 201;
 const MENU_QUIT: usize = 202;
 
 const WIDTH: i32 = 460;
-const HEIGHT: i32 = 420;
+const HEIGHT: i32 = 456;
 
 /// What the worker thread hands the UI thread.
 enum Msg {
@@ -72,6 +77,8 @@ struct App {
     text: HWND,
     mode: HWND,
     app_box: HWND,
+    provider: HWND,
+    key: HWND,
     run: HWND,
     stop_button: HWND,
     log: HWND,
@@ -187,12 +194,25 @@ fn start() -> Result<i32, String> {
         );
         child(w!("STATIC"), "App (optional, e.g. notepad)", 0, 12, 98, 200, 18, 0);
         let app_box = child(w!("EDIT"), "", edit_box, 212, 94, 220, 24, ID_APP);
+        child(w!("STATIC"), "Model key", 0, 12, 132, 70, 18, 0);
+        let provider = child(
+            w!("COMBOBOX"),
+            "",
+            WS_TABSTOP.0 | WS_VSCROLL.0 | CBS_DROPDOWNLIST as u32,
+            82,
+            128,
+            120,
+            200,
+            ID_PROVIDER,
+        );
+        let key = child(w!("EDIT"), "", edit_box | ES_PASSWORD as u32, 208, 128, 150, 24, ID_KEY);
+        child(w!("BUTTON"), "Save key", WS_TABSTOP.0, 362, 127, 70, 26, ID_SAVE_KEY);
         let run = child(
             w!("BUTTON"),
             "Run",
             WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32,
             12,
-            128,
+            164,
             100,
             28,
             ID_RUN,
@@ -202,7 +222,7 @@ fn start() -> Result<i32, String> {
             "Stop",
             WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
             120,
-            128,
+            164,
             100,
             28,
             ID_STOP,
@@ -212,7 +232,7 @@ fn start() -> Result<i32, String> {
             "Ready. Esc twice stops everything.",
             0,
             230,
-            134,
+            170,
             210,
             18,
             ID_STATUS,
@@ -222,7 +242,7 @@ fn start() -> Result<i32, String> {
             "",
             WS_BORDER.0 | WS_VSCROLL.0 | (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32,
             12,
-            166,
+            202,
             420,
             200,
             ID_LOG,
@@ -241,6 +261,19 @@ fn start() -> Result<i32, String> {
             );
         }
         SendMessageW(mode, CB_SETCURSEL, Some(WPARAM(settings.mode_index())), Some(LPARAM(0)));
+        for (label, _) in keys::PROVIDERS {
+            let label = wide(label);
+            SendMessageW(
+                provider,
+                CB_ADDSTRING,
+                Some(WPARAM(0)),
+                Some(LPARAM(label.as_ptr() as isize)),
+            );
+        }
+        SendMessageW(provider, CB_SETCURSEL, Some(WPARAM(0)), Some(LPARAM(0)));
+        // Saved keys go into this process's environment before any brain
+        // starts, so the brain reads them as it reads the shell's.
+        let loaded = creds::load_into_env();
         let app_text = wide(&settings.private_app);
         let _ = SetWindowTextW(app_box, PCWSTR(app_text.as_ptr()));
 
@@ -269,6 +302,8 @@ fn start() -> Result<i32, String> {
                 text,
                 mode,
                 app_box,
+                provider,
+                key,
                 run,
                 stop_button,
                 log,
@@ -293,6 +328,9 @@ fn start() -> Result<i32, String> {
                 }
             }
             Err(e) => append_log(&format!("Shortcut not set: {e}")),
+        }
+        if !loaded.is_empty() {
+            append_log(&format!("Model keys from Credential Manager: {}", loaded.join(", ")));
         }
         append_log(&format!(
             "Freefall is in the notification area. {shortcut} opens this window. Nothing is captured until you run a task and accept."
@@ -401,6 +439,10 @@ fn run_task() {
             .and_then(|b| b.url.clone())
             .unwrap_or_else(|| DEFAULT_BRAIN_URL.to_string());
         let a = task::args(&app.settings, &request, &brain_url)?;
+        let drive = a.mode == freefall_client_core::protocol::Mode::Drive;
+        if drive && message(Some(app.window), &task::drive_question(&a), MB_YESNO | MB_ICONWARNING) != IDYES {
+            return Err("Not started: drive mode needs your yes.".into());
+        }
         if let Err(e) = settings::save(app.settings_path.as_deref(), &app.settings) {
             let _ = app.tx.send(Msg::Line(e));
         }
@@ -414,7 +456,7 @@ fn run_task() {
         let handle = Handle(app.window.0 as isize);
         std::thread::Builder::new()
             .name("freefall-task".into())
-            .spawn(move || worker(a, tx, stop, brain, handle))
+            .spawn(move || worker(a, drive, tx, stop, brain, handle))
             .map_err(|e| format!("cannot start the task: {e}"))?;
         Ok(())
     });
@@ -427,6 +469,7 @@ fn run_task() {
 /// The worker thread: make sure a brain listens, then run one session.
 fn worker(
     a: freefall_client_core::runner::Args,
+    drive_consent: bool,
     tx: Sender<Msg>,
     stop: Arc<AtomicBool>,
     brain: Arc<Mutex<Brain>>,
@@ -476,6 +519,7 @@ fn worker(
             &a,
             token,
             gate,
+            drive_consent,
             move || {
                 if stop_events.swap(false, Ordering::SeqCst) {
                     freefall_windows::win::monitor::stop_events().to_vec()
@@ -509,6 +553,36 @@ fn drain() {
                 });
             }
         }
+    }
+}
+
+/// Save key: into Credential Manager and this process's environment. A brain
+/// the app started earlier did not see it: it is stopped, and the next task
+/// starts one that does.
+fn save_key() {
+    let saved = with_app(|app| -> Result<String, String> {
+        // SAFETY: a message to our own combo box.
+        let index = unsafe { SendMessageW(app.provider, CB_GETCURSEL, None, None).0 };
+        let (label, variable) = keys::PROVIDERS[index.clamp(0, keys::PROVIDERS.len() as isize - 1) as usize];
+        let key = keys::clean(&window_text(app.key))?;
+        creds::write(variable, &key)?;
+        creds::set_env(variable, &key);
+        set_text(app.key, "");
+        let restart = if app.running {
+            "It applies from the next task."
+        } else {
+            if let Ok(mut b) = app.brain.lock() {
+                *b = Brain::default();
+            }
+            "The brain restarts with it on the next task."
+        };
+        Ok(format!(
+            "{label} key {} in Credential Manager. {restart}",
+            keys::masked(&key)
+        ))
+    });
+    if let Some(Ok(line) | Err(line)) = saved {
+        append_log(&line);
     }
 }
 
@@ -553,6 +627,7 @@ extern "system" fn wndproc(window: HWND, msg: u32, wparam: WPARAM, lparam: LPARA
                 let id = wparam.0 & 0xFFFF;
                 match id {
                     ID_RUN => run_task(),
+                    ID_SAVE_KEY => save_key(),
                     ID_STOP => {
                         with_app(|app| {
                             app.stop.store(true, Ordering::SeqCst);

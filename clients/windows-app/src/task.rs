@@ -9,6 +9,36 @@ use crate::settings::Settings;
 /// same rules as the terminal client's command line (background needs an
 /// app, a request needs text, drive is refused).
 pub fn args(s: &Settings, text: &str, brain: &str) -> Result<Args, String> {
+    // The headless binaries refuse drive (they have no one to ask); the app
+    // asks in a dialog before the run (`drive_question`), so it checks the
+    // rest as a dry run and then sets drive.
+    let drive = s.mode == "drive";
+    let checked = Settings {
+        mode: if drive { "dry-run".into() } else { s.mode.clone() },
+        ..s.clone()
+    };
+    let mut a = checked_args(&checked, text, brain)?;
+    if drive {
+        a.mode = freefall_client_core::protocol::Mode::Drive;
+    }
+    Ok(a)
+}
+
+/// The question asked before every drive task.
+pub fn drive_question(a: &Args) -> String {
+    let scope = match &a.private {
+        Some(name) => format!("only inside {name}"),
+        None => "anywhere on your screen".into(),
+    };
+    format!(
+        "Drive mode: Freefall will move your mouse and type with your keyboard, {scope}, to do:\n\n\"{}\"\n\n\
+         Sends, deletes, purchases and payments are still refused. Touching the mouse or keyboard pauses it; \
+         Esc twice or Stop ends it.\n\nLet Freefall drive?",
+        a.text.as_deref().unwrap_or_default()
+    )
+}
+
+fn checked_args(s: &Settings, text: &str, brain: &str) -> Result<Args, String> {
     let mut argv = vec![
         "--brain".to_string(),
         brain.to_string(),
@@ -121,17 +151,32 @@ mod tests {
     }
 
     #[test]
-    fn empty_requests_and_drive_are_refused() {
+    fn empty_requests_are_refused() {
         assert!(
             args(&Settings::default(), "   ", BRAIN)
                 .unwrap_err()
                 .contains("Type what")
         );
+    }
+
+    #[test]
+    fn drive_is_set_after_the_other_checks() {
         let drive = Settings {
             mode: "drive".into(),
             ..Settings::default()
         };
-        assert!(args(&drive, "click ok", BRAIN).is_err());
+        let a = args(&drive, "open notepad", BRAIN).unwrap();
+        assert_eq!(a.mode, Mode::Drive);
+        assert!(args(&drive, "  ", BRAIN).is_err(), "an empty request is still refused");
+        let q = drive_question(&a);
+        assert!(q.contains("open notepad"));
+        assert!(q.contains("anywhere on your screen"));
+        assert!(q.contains("Esc twice"));
+        let bound = Settings {
+            private_app: "notepad".into(),
+            ..drive
+        };
+        assert!(drive_question(&args(&bound, "type hi", BRAIN).unwrap()).contains("only inside notepad"));
     }
 
     #[test]

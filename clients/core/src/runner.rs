@@ -202,7 +202,23 @@ pub fn run_with_output(
     client_name: &str,
     a: &Args,
     backends: Backends,
+    hooks: RunHooks,
+    output: impl FnMut(String),
+) -> Result<(), String> {
+    run_with_drive_consent(client_name, a, backends, hooks, false, output)
+}
+
+/// [`run_with_output`] for a client with a consent UI for drive mode (the
+/// Windows desktop app): `drive_consent` is the user's yes to Freefall
+/// moving the pointer and typing, asked just before this run. It counts only
+/// for a drive-mode run; `parse_args` still refuses drive for the headless
+/// binaries.
+pub fn run_with_drive_consent(
+    client_name: &str,
+    a: &Args,
+    backends: Backends,
     mut hooks: RunHooks,
+    drive_consent: bool,
     mut output: impl FnMut(String),
 ) -> Result<(), String> {
     // Don't submit a task the client would abandon at once.
@@ -215,6 +231,7 @@ pub fn run_with_output(
     cfg.owner_token = hooks.owner_token.clone().or_else(|| owner::from_env(&a.brain));
     let verified = cfg.owner_token.is_some();
     cfg.mode = a.mode;
+    cfg.drive_consent = drive_consent && a.mode == Mode::Drive;
     if let Some(name) = &a.private {
         // Select once. Capture still checks the bound instance on every frame.
         let display = if cfg.platform.as_deref() == Some("windows") {
@@ -513,6 +530,8 @@ mod tests {
     struct Received {
         frames: usize,
         kinds: Vec<String>,
+        /// The session.create message.
+        create: serde_json::Value,
     }
 
     /// A WebSocket brain on a free loopback port that answers
@@ -530,6 +549,7 @@ mod tests {
             let mut got = Received {
                 frames: 0,
                 kinds: Vec::new(),
+                create: serde_json::Value::Null,
             };
             while let Ok(msg) = ws.read() {
                 match msg {
@@ -537,6 +557,9 @@ mod tests {
                     Message::Text(text) => {
                         let v: serde_json::Value = serde_json::from_str(&text).unwrap();
                         let kind = v["type"].as_str().unwrap_or_default().to_string();
+                        if kind == ev::SESSION_CREATE {
+                            got.create = v.clone();
+                        }
                         let reply = match kind.as_str() {
                             ev::SESSION_CREATE => Some(encode(ev::SESSION_CREATED, Some("s_1"), 0.0, 1, &created)),
                             ev::INPUT_TEXT_APPEND => {
@@ -594,6 +617,27 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("freefall-runner-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir.join(consent::FILE)
+    }
+
+    #[test]
+    fn drive_consent_reaches_the_session_only_for_drive() {
+        let run = |mode: Mode, consent: bool| {
+            let (url, brain) = stub_brain(anthropic_brain());
+            let mut a = parse_args(&s(&["--fake", "--brain", &url, "--text", "click ok"])).unwrap();
+            a.mode = mode;
+            let backends = fakes::backends(None).0;
+            let _ = run_with_drive_consent("freefall-windows/0.3", &a, backends, RunHooks::fake(), consent, |_| {});
+            brain.join().unwrap().create
+        };
+        let consent_of = |create: &serde_json::Value| create["data"]["drive_consent"].clone();
+        assert_eq!(consent_of(&run(Mode::Drive, true)), serde_json::json!(true));
+        assert_eq!(consent_of(&run(Mode::Drive, false)), serde_json::json!(false));
+        let dry = run(Mode::DryRun, true);
+        assert_ne!(
+            consent_of(&dry),
+            serde_json::json!(true),
+            "a yes counts only for drive: {dry}"
+        );
     }
 
     #[test]

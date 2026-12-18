@@ -287,6 +287,16 @@ and adds a Start menu entry, **Freefall App**.
   terminal client: same backends, safety rules and Esc twice. Stop reports
   Esc twice to that session.
 
-Drive mode is not offered yet, for the reasons in the TODO in
-`clients/core/src/runner.rs`. Voice (push to talk), the on-screen
-companion overlay and keys in Windows Credential Manager are next.
+- Model keys: pick the provider, paste the key, Save key. It is kept in
+  Windows Credential Manager (`Freefall/OPENROUTER_API_KEY` and so on),
+  never in a file, and given to the brain as the environment variable it
+  already reads. Saving stops a brain the app started, so the next task
+  starts one that sees the key.
+- Drive mode (the app only): before every drive task a dialog names the
+  request and asks for a yes; only then does `session.create` carry
+  `drive_consent: true` (`runner::run_with_drive_consent`). Confirmations
+  (sends, deletes, purchases, payments) are still denied, Esc twice and
+  Stop end everything, and user input takes over. The headless binaries
+  still refuse drive.
+
+Voice (push to talk) and the on-screen companion overlay are next.

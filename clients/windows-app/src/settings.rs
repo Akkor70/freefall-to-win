@@ -9,13 +9,13 @@ use serde::{Deserialize, Serialize};
 
 pub const FILE: &str = "windows-app.json";
 
-/// The modes the task window offers, in its list order. Drive mode stays
-/// out until the drive fixes have run on a real Windows desktop (see the
-/// TODO in `clients/core/src/runner.rs`).
-pub const MODES: [(&str, &str); 3] = [
+/// The modes the task window offers, in its list order. Drive moves the
+/// real pointer and types; the app asks before every drive task.
+pub const MODES: [(&str, &str); 4] = [
     ("dry-run", "Dry run: show what it would do, click nothing"),
     ("guide", "Guide: point, draw and explain, never act"),
     ("background", "Background: act inside one app only"),
+    ("drive", "Drive: uses your mouse and keyboard (asks first)"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -120,10 +120,15 @@ mod tests {
     #[test]
     fn unknown_modes_fall_back_to_dry_run() {
         let s = Settings {
+            mode: "teleport".into(),
+            ..Settings::default()
+        };
+        assert_eq!(s.mode_index(), 0);
+        let drive = Settings {
             mode: "drive".into(),
             ..Settings::default()
         };
-        assert_eq!(s.mode_index(), 0, "drive is not offered");
+        assert_eq!(drive.mode_index(), 3);
         let mut t = Settings::default();
         t.set_mode_index(99);
         assert_eq!(t.mode, "dry-run");

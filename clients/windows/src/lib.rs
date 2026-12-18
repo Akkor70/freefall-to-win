@@ -132,18 +132,21 @@ pub fn explain(error: String) -> String {
 
 fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Result<(), String> {
     let gate = Gate::terminal(a.yes).sharing(disclosure(a));
-    run_session(a, owner_token, gate, Vec::new, output)
+    run_session(a, owner_token, gate, false, Vec::new, output)
 }
 
 /// One real session with the Windows backends: what the terminal client and
 /// the desktop app (`freefall-windows-app`) both run. `consent` asks before
 /// the first frame; `extra_events` adds user events to the hook monitor's
-/// (the app's Stop button reports Esc twice through it).
+/// (the app's Stop button reports Esc twice through it). `drive_consent`:
+/// the user's yes to Freefall moving the pointer and typing (the app asks
+/// in a dialog; the terminal client never gives it).
 #[cfg(windows)]
 pub fn run_session(
     a: &Args,
     owner_token: Option<String>,
     consent: Gate,
+    drive_consent: bool,
     mut extra_events: impl FnMut() -> Vec<freefall_client_core::safety::UserEvent> + 'static,
     output: impl FnMut(String),
 ) -> Result<(), String> {
@@ -164,7 +167,7 @@ pub fn run_session(
         consent: Some(consent),
         owner_token,
     };
-    runner::run_with_output(CLIENT_NAME, a, backends, hooks, output)
+    runner::run_with_drive_consent(CLIENT_NAME, a, backends, hooks, drive_consent, output)
 }
 
 #[cfg(not(windows))]
@@ -172,6 +175,7 @@ pub fn run_session(
     _: &Args,
     owner_token: Option<String>,
     consent: Gate,
+    _drive_consent: bool,
     extra_events: impl FnMut() -> Vec<freefall_client_core::safety::UserEvent> + 'static,
     _: impl FnMut(String),
 ) -> Result<(), String> {
