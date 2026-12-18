@@ -214,7 +214,8 @@ fn a_ui_answers_each_confirmation_and_a_stop_denies() {
     let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
     let log = asked.clone();
     let mut answers = vec![false, true];
-    c.set_confirm_ask(Box::new(move |summary| {
+    c.set_confirm_ask(Box::new(move |summary, countdown| {
+        assert_eq!(countdown, 60.0);
         log.borrow_mut().push(summary.to_string());
         answers.pop().unwrap()
     }));

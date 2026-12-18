@@ -95,9 +95,10 @@ pub fn shown_line(line: &str) -> String {
 }
 
 /// Asks the user about one confirmation (the brain's summary of the step,
-/// such as "press return (the focused element is unknown)"); true is a yes.
-/// A client with a UI sets it; without one, `ClientConfig::confirm` decides.
-pub type ConfirmAsk = Box<dyn FnMut(&str) -> bool>;
+/// such as "press return (the focused element is unknown)", and the seconds
+/// the brain waits for the answer); true is a yes. A client with a UI sets
+/// it; without one, `ClientConfig::confirm` decides.
+pub type ConfirmAsk = Box<dyn FnMut(&str, f64) -> bool>;
 
 const KEEP_FRAMES: usize = 16;
 const KEEP_TABLES: usize = 8;
@@ -455,7 +456,7 @@ impl<T: Transport> Client<T> {
             BrainEvent::ConfirmRequest(r) => {
                 let approved = !self.stopped
                     && match &mut self.confirm_ask {
-                        Some(ask) => ask(&r.summary),
+                        Some(ask) => ask(&r.summary, r.countdown_s),
                         None => self.cfg.confirm == ConfirmPolicy::Approve,
                     };
                 self.log.push(format!("confirm {:?}: {}", approved, r.summary));

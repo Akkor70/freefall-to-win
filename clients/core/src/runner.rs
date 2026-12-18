@@ -299,7 +299,12 @@ pub fn run_with_ui(
     }
     c.send_text(text)?;
     let start = Instant::now();
-    let outcome = wait_for_task(&mut c, Duration::from_secs(a.seconds), || start.elapsed());
+    let outcome = wait_for_task(
+        &mut c,
+        Duration::from_secs(a.seconds),
+        || start.elapsed(),
+        &mut |line| output(format!("log: {line}")),
+    );
     // Exit: let go of anything the agent still holds (the Drop does it too,
     // for error paths; this one reports what was released).
     let released = c.release_input();
@@ -332,6 +337,20 @@ pub fn run_with_ui(
     outcome
 }
 
+/// The log lines worth showing while the task runs (the command lines and
+/// the Esc presses seen), taken out of the session log in order.
+fn live_lines<T: Transport>(c: &mut Client<T>, live: &mut dyn FnMut(String)) {
+    let mut rest = Vec::with_capacity(c.log.len());
+    for line in c.log.drain(..) {
+        if line.starts_with("cmd ") || line.starts_with("esc: ") {
+            live(line);
+        } else {
+            rest.push(line);
+        }
+    }
+    c.log = rest;
+}
+
 /// Session log lines for the terminal, each with `prefix`. A run whose
 /// target stays hidden logs the same refusal on every capture, so repeats
 /// in a row print once with a count.
@@ -359,9 +378,12 @@ fn wait_for_task<T: Transport>(
     c: &mut Client<T>,
     budget: Duration,
     mut elapsed: impl FnMut() -> Duration,
+    live: &mut dyn FnMut(String),
 ) -> Result<(), String> {
     let mut last_frame = Duration::ZERO;
     loop {
+        // Each command line and each Esc as it happens, not after the task.
+        live_lines(c, live);
         let remaining = budget.saturating_sub(elapsed());
         if remaining.is_zero() {
             break;
@@ -371,6 +393,7 @@ fn wait_for_task<T: Transport>(
             return Ok(());
         }
         let event = c.pump(remaining.min(Duration::from_millis(100)))?;
+        live_lines(c, live);
         if c.stopped() {
             return Ok(()); // Esc twice while a batch ran
         }
@@ -763,7 +786,7 @@ mod tests {
             // loop waits out the whole budget and says "timed out".
             let budget = Duration::from_secs(30);
             let mut clock = [0, 0, 0, 0].into_iter().map(Duration::from_secs);
-            let outcome = wait_for_task(&mut c, budget, || clock.next().unwrap_or(budget));
+            let outcome = wait_for_task(&mut c, budget, || clock.next().unwrap_or(budget), &mut |_| {});
             assert_eq!(outcome, Err(message.to_string()), "{client} {code}");
         }
     }
@@ -799,7 +822,7 @@ mod tests {
             // The first read reaches the one-second refresh boundary.
             let budget = Duration::from_secs(seconds);
             let mut clock = [0, 1, 1, 1].into_iter().map(Duration::from_secs);
-            let outcome = wait_for_task(&mut c, budget, || clock.next().unwrap_or(budget));
+            let outcome = wait_for_task(&mut c, budget, || clock.next().unwrap_or(budget), &mut |_| {});
             assert_eq!(outcome, expected);
             assert_eq!(*h.grabs.borrow(), frames);
             assert_eq!(h.ax_reads.borrow().len(), frames as usize);

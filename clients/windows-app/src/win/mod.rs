@@ -384,6 +384,43 @@ fn message(owner: Option<HWND>, text: &str, style: MESSAGEBOX_STYLE) -> MESSAGEB
     }
 }
 
+/// A Yes/No question from the worker thread that never blocks the task for
+/// good: after `limit`, or as soon as Stop is pressed, it answers No itself.
+/// (A dialog hidden behind other windows left the task "Stopping..." for
+/// minutes on a real desktop.)
+fn ask_until(text: &str, style: MESSAGEBOX_STYLE, limit: std::time::Duration, stop: &Arc<AtomicBool>) -> bool {
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+
+    extern "system" fn answer_no(hwnd: HWND, _: LPARAM) -> windows::core::BOOL {
+        // SAFETY: posting to a dialog of this process.
+        unsafe {
+            let _ = PostMessageW(Some(hwnd), WM_COMMAND, WPARAM(IDNO.0 as usize), LPARAM(0));
+        }
+        true.into()
+    }
+
+    // SAFETY: plain thread id query.
+    let thread = unsafe { GetCurrentThreadId() };
+    let done = Arc::new(AtomicBool::new(false));
+    let (finished, stopped) = (done.clone(), stop.clone());
+    let watcher = std::thread::spawn(move || {
+        let start = std::time::Instant::now();
+        while !finished.load(Ordering::SeqCst) {
+            if stopped.load(Ordering::SeqCst) || start.elapsed() >= limit {
+                // SAFETY: enumerates the asking thread's windows (its dialog).
+                unsafe {
+                    let _ = EnumThreadWindows(thread, Some(answer_no), LPARAM(0));
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    });
+    let yes = message(None, text, style) == IDYES;
+    done.store(true, Ordering::SeqCst);
+    let _ = watcher.join();
+    yes && !stop.load(Ordering::SeqCst)
+}
+
 fn window_text(hwnd: HWND) -> String {
     // SAFETY: the buffer is as long as the length asked for, plus the nul.
     unsafe {
@@ -520,13 +557,21 @@ fn worker(
         let a = freefall_client_core::runner::Args { brain: url, ..a };
         send(&tx, Msg::Status("Running. Esc twice or Stop ends it.".into()));
         let ask_tx = tx.clone();
+        let consent_stop = stop.clone();
+        let confirm_stop = stop.clone();
+        let confirm_tx = tx.clone();
         let gate = Gate::new(
             consent::default_path(),
             false,
             Box::new(move |question| {
                 send(&ask_tx, Msg::Status("Waiting for your OK...".into()));
-                let answer = message(None, &task::consent_question(question), MB_YESNO | MB_ICONQUESTION);
-                task::consent_answer(answer == IDYES)
+                let yes = ask_until(
+                    &task::consent_question(question),
+                    MB_YESNO | MB_ICONQUESTION,
+                    std::time::Duration::from_secs(120),
+                    &consent_stop,
+                );
+                task::consent_answer(yes)
             }),
         )
         .sharing(task::disclosure(&a));
@@ -540,12 +585,20 @@ fn worker(
                 drive_consent,
                 // Sends, deletes, purchases and keys on an unknown element:
                 // the user answers each one, No by default.
-                confirm: Some(Box::new(|summary: &str| {
-                    message(
-                        None,
+                confirm: Some(Box::new(move |summary: &str, countdown: f64| {
+                    // Answer a little before the brain gives up waiting.
+                    let limit = std::time::Duration::from_secs_f64((countdown - 2.0).clamp(5.0, 120.0));
+                    send(
+                        &confirm_tx,
+                        Msg::Status("Freefall asks before a step: answer in its dialog.".into()),
+                    );
+                    send(&confirm_tx, Msg::Line(format!("confirm? {summary}")));
+                    ask_until(
                         &task::confirm_question(summary),
                         MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
-                    ) == IDYES
+                        limit,
+                        &confirm_stop,
+                    )
                 })),
             },
             move || {
