@@ -1,0 +1,36 @@
+[package]
+name = "freefall-windows-app"
+description = "Freefall desktop app for Windows: tray icon, task window, shortcut and consent dialog around the Windows client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Freefall.exe: a GUI program (no console window on Windows). It sits next
+# to freefall-windows.exe in the MSI's bin\, so it finds the bundled brain
+# the same way (`..\brain\python\python.exe`).
+[[bin]]
+name = "Freefall"
+path = "src/main.rs"
+
+[dependencies]
+freefall-client-core.workspace = true
+freefall-windows.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+# The same pinned `windows` crate as freefall-windows (no new crate in
+# Cargo.lock); only the features the UI needs.
+[target.'cfg(windows)'.dependencies.windows]
+version = "=0.62.2"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]

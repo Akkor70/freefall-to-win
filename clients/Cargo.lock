@@ -544,6 +544,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "freefall-windows-app"
+version = "0.3.0"
+dependencies = [
+ "freefall-client-core",
+ "freefall-windows",
+ "serde",
+ "serde_json",
+ "windows",
+]
+
+[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"

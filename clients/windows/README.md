@@ -265,3 +265,28 @@ on every pull request, with Python 3.13 as the host.
 ```
 pwsh clients/windows/packaging/build-msi.ps1 -HostPython python
 ```
+
+## The desktop app (Freefall.exe)
+
+`clients/windows-app` builds `Freefall.exe`, the Windows counterpart of the
+Mac app's menu bar item. The MSI installs it next to `freefall-windows.exe`
+and adds a Start menu entry, **Freefall App**.
+
+- An icon in the notification area: click it, or press Ctrl+Space (set
+  `hotkey` in `~/.freefall/windows-app.json`), to open the task window.
+- The task window: what to do, the mode (dry run, guide, background), and
+  the app Private mode binds to (needed for background). Run and Stop;
+  replies and results show below. Closing the window keeps Freefall in the
+  notification area; Quit is in the icon's right-click menu.
+- Before the first frame a Yes/No dialog names every service that receives
+  the screen, the same consent gate as the terminal client
+  (`~/.freefall/client-consent.json`).
+- It starts the bundled brain once and keeps it for the next tasks; Quit
+  stops it.
+- Each task runs `freefall_windows::run_session`, the same session as the
+  terminal client: same backends, safety rules and Esc twice. Stop reports
+  Esc twice to that session.
+
+Drive mode is not offered yet, for the reasons in the TODO in
+`clients/core/src/runner.rs`. Voice (push to talk), the on-screen
+companion overlay and keys in Windows Credential Manager are next.
