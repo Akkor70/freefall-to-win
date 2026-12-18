@@ -30,6 +30,9 @@ pub struct Settings {
     pub hotkey: String,
     /// How long one task may run before the app gives up on it.
     pub seconds: u64,
+    /// The planner the brain uses (`provider:model`), set when a key is
+    /// saved; empty for the brain's own choice.
+    pub planner: String,
 }
 
 impl Default for Settings {
@@ -39,6 +42,7 @@ impl Default for Settings {
             private_app: String::new(),
             hotkey: "Ctrl+Space".into(),
             seconds: 120,
+            planner: String::new(),
         }
     }
 }

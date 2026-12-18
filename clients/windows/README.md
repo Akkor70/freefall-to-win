@@ -291,7 +291,9 @@ and adds a Start menu entry, **Freefall App**.
   Windows Credential Manager (`Freefall/OPENROUTER_API_KEY` and so on),
   never in a file, and given to the brain as the environment variable it
   already reads. Saving stops a brain the app started, so the next task
-  starts one that sees the key.
+  starts one that sees the key. The key saved also picks the model
+  (`FREEFALL_PROVIDER`, the brain's default for that provider, e.g.
+  `anthropic:claude-haiku-5-5` for an Anthropic key).
 - Drive mode (the app only): before every drive task a dialog names the
   request and asks for a yes; only then does `session.create` carry
   `drive_consent: true` (`runner::run_with_drive_consent`). Confirmations

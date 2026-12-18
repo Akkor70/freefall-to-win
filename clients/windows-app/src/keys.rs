@@ -3,14 +3,23 @@
 //! in a file, and handed to the brain as the environment variables it
 //! already reads (`OPENROUTER_API_KEY` and so on) when the app starts it.
 
-/// The providers the window offers: label and the brain's variable.
-pub const PROVIDERS: [(&str, &str); 5] = [
-    ("OpenRouter", "OPENROUTER_API_KEY"),
-    ("OpenAI", "OPENAI_API_KEY"),
-    ("Anthropic", "ANTHROPIC_API_KEY"),
-    ("Google Gemini", "GEMINI_API_KEY"),
-    ("DeepSeek", "DEEPSEEK_API_KEY"),
+/// The providers the window offers: label, the brain's key variable, and
+/// the planner the brain uses with that key (the brain's own per-provider
+/// defaults, `STATIC_DEFAULTS` in `src/freefall/first_model.py`).
+pub const PROVIDERS: [(&str, &str, &str); 5] = [
+    (
+        "OpenRouter",
+        "OPENROUTER_API_KEY",
+        "openrouter:anthropic/claude-haiku-5.5",
+    ),
+    ("OpenAI", "OPENAI_API_KEY", "openai:gpt-6-luna"),
+    ("Anthropic (Claude)", "ANTHROPIC_API_KEY", "anthropic:claude-haiku-5-5"),
+    ("Google Gemini", "GEMINI_API_KEY", "gemini:gemini-3.1-flash-lite"),
+    ("DeepSeek", "DEEPSEEK_API_KEY", "deepseek:deepseek-flash"),
 ];
+
+/// The brain's setting for the planner (`provider` in its config).
+pub const PLANNER_ENV: &str = "FREEFALL_PROVIDER";
 
 /// The Credential Manager entry for `variable`.
 pub fn target(variable: &str) -> String {
@@ -52,9 +61,11 @@ mod tests {
 
     #[test]
     fn every_provider_has_a_variable_the_brain_reads() {
-        for (label, var) in PROVIDERS {
+        for (label, var, planner) in PROVIDERS {
             assert!(var.ends_with("_API_KEY"), "{label}");
             assert_eq!(target(var), format!("Freefall/{var}"));
+            let vendor = var.trim_end_matches("_API_KEY").to_ascii_lowercase();
+            assert!(planner.starts_with(&format!("{vendor}:")), "{label}: {planner}");
         }
         assert_eq!(
             PROVIDERS[0].1, "OPENROUTER_API_KEY",

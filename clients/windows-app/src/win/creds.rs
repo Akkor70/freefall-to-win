@@ -51,7 +51,7 @@ pub fn write(variable: &str, key: &str) -> Result<(), String> {
 /// starts reads them. Returns the variables set.
 pub fn load_into_env() -> Vec<&'static str> {
     let mut set = Vec::new();
-    for (_, variable) in keys::PROVIDERS {
+    for (_, variable, _) in keys::PROVIDERS {
         if let Some(key) = read(variable) {
             set_env(variable, &key);
             set.push(variable);

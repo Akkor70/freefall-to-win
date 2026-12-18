@@ -261,7 +261,7 @@ fn start() -> Result<i32, String> {
             );
         }
         SendMessageW(mode, CB_SETCURSEL, Some(WPARAM(settings.mode_index())), Some(LPARAM(0)));
-        for (label, _) in keys::PROVIDERS {
+        for (label, _, _) in keys::PROVIDERS {
             let label = wide(label);
             SendMessageW(
                 provider,
@@ -274,6 +274,11 @@ fn start() -> Result<i32, String> {
         // Saved keys go into this process's environment before any brain
         // starts, so the brain reads them as it reads the shell's.
         let loaded = creds::load_into_env();
+        // The planner that goes with the last key saved.
+        if !settings.planner.is_empty() {
+            creds::set_env(keys::PLANNER_ENV, &settings.planner);
+        }
+        let planner_line = (!settings.planner.is_empty()).then(|| format!("Model: {}", settings.planner));
         let app_text = wide(&settings.private_app);
         let _ = SetWindowTextW(app_box, PCWSTR(app_text.as_ptr()));
 
@@ -331,6 +336,9 @@ fn start() -> Result<i32, String> {
         }
         if !loaded.is_empty() {
             append_log(&format!("Model keys from Credential Manager: {}", loaded.join(", ")));
+        }
+        if let Some(line) = planner_line {
+            append_log(&line);
         }
         append_log(&format!(
             "Freefall is in the notification area. {shortcut} opens this window. Nothing is captured until you run a task and accept."
@@ -563,10 +571,14 @@ fn save_key() {
     let saved = with_app(|app| -> Result<String, String> {
         // SAFETY: a message to our own combo box.
         let index = unsafe { SendMessageW(app.provider, CB_GETCURSEL, None, None).0 };
-        let (label, variable) = keys::PROVIDERS[index.clamp(0, keys::PROVIDERS.len() as isize - 1) as usize];
+        let (label, variable, planner) = keys::PROVIDERS[index.clamp(0, keys::PROVIDERS.len() as isize - 1) as usize];
         let key = keys::clean(&window_text(app.key))?;
         creds::write(variable, &key)?;
         creds::set_env(variable, &key);
+        // The key just saved picks the model too.
+        creds::set_env(keys::PLANNER_ENV, planner);
+        app.settings.planner = planner.to_string();
+        settings::save(app.settings_path.as_deref(), &app.settings)?;
         set_text(app.key, "");
         let restart = if app.running {
             "It applies from the next task."
@@ -577,7 +589,7 @@ fn save_key() {
             "The brain restarts with it on the next task."
         };
         Ok(format!(
-            "{label} key {} in Credential Manager. {restart}",
+            "{label} key {} in Credential Manager. Model: {planner}. {restart}",
             keys::masked(&key)
         ))
     });
