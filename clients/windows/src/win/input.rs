@@ -297,6 +297,10 @@ impl Input for WinInput {
         self.held.names()
     }
 
+    fn can_open(&self) -> bool {
+        true
+    }
+
     /// ShellExecuteW "open" on what `launch::classify` allows: an app by its
     /// bare name, a folder, or a web link. No input events.
     fn open(&mut self, target: &str) -> Result<&'static str, String> {

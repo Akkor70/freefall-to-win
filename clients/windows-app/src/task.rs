@@ -86,6 +86,11 @@ pub fn consent_question(terminal_question: &str) -> String {
     format!("{body}\n\nAccept and start?")
 }
 
+/// The question for one confirmation the brain asks before a step.
+pub fn confirm_question(summary: &str) -> String {
+    format!("Freefall asks before this step:\n\n{summary}\n\nAllow it?")
+}
+
 /// The answer the consent gate reads for a dialog button.
 pub fn consent_answer(yes: bool) -> Option<String> {
     Some(if yes { "y" } else { "n" }.to_string())
@@ -229,6 +234,13 @@ mod tests {
             Box::new(|_| panic!("accepted recipients are not asked again")),
         );
         assert!(again.check(&recipients, &mut sink).is_ok());
+    }
+
+    #[test]
+    fn confirmations_name_the_step() {
+        let q = confirm_question("press return (the focused element is unknown)");
+        assert!(q.contains("press return (the focused element is unknown)"));
+        assert!(q.ends_with("Allow it?"));
     }
 
     #[test]

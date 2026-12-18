@@ -296,9 +296,11 @@ and adds a Start menu entry, **Freefall App**.
   `anthropic:claude-haiku-5-5` for an Anthropic key).
 - Drive mode (the app only): before every drive task a dialog names the
   request and asks for a yes; only then does `session.create` carry
-  `drive_consent: true` (`runner::run_with_drive_consent`). Confirmations
-  (sends, deletes, purchases, payments) are still denied, Esc twice and
-  Stop end everything, and user input takes over. The headless binaries
-  still refuse drive.
+  `drive_consent: true` (`runner::run_with_ui`). Esc twice and Stop end
+  everything, and user input takes over. The headless binaries still
+  refuse drive.
+- Confirmations: when the brain asks before a step (a send, a delete, a
+  key press on an element it cannot see), a Yes/No dialog names the step,
+  No by default. The terminal client still denies them all.
 
 Voice (push to talk) and the on-screen companion overlay are next.

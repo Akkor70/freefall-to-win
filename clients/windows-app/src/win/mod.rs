@@ -536,7 +536,18 @@ fn worker(
             &a,
             token,
             gate,
-            drive_consent,
+            freefall_client_core::runner::AppUi {
+                drive_consent,
+                // Sends, deletes, purchases and keys on an unknown element:
+                // the user answers each one, No by default.
+                confirm: Some(Box::new(|summary: &str| {
+                    message(
+                        None,
+                        &task::confirm_question(summary),
+                        MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+                    ) == IDYES
+                })),
+            },
             move || {
                 if stop_events.swap(false, Ordering::SeqCst) {
                     freefall_windows::win::monitor::stop_events().to_vec()

@@ -205,22 +205,31 @@ pub fn run_with_output(
     hooks: RunHooks,
     output: impl FnMut(String),
 ) -> Result<(), String> {
-    run_with_drive_consent(client_name, a, backends, hooks, false, output)
+    run_with_ui(client_name, a, backends, hooks, AppUi::default(), output)
 }
 
-/// [`run_with_output`] for a client with a consent UI for drive mode (the
-/// Windows desktop app): `drive_consent` is the user's yes to Freefall
-/// moving the pointer and typing, asked just before this run. It counts only
-/// for a drive-mode run; `parse_args` still refuses drive for the headless
-/// binaries.
-pub fn run_with_drive_consent(
+/// What a client with a UI adds (the Windows desktop app).
+#[derive(Default)]
+pub struct AppUi {
+    /// The user's yes to Freefall moving the pointer and typing, asked just
+    /// before this run. It counts only for a drive-mode run; `parse_args`
+    /// still refuses drive for the headless binaries.
+    pub drive_consent: bool,
+    /// Asks the user about each confirmation; None denies them all.
+    pub confirm: Option<crate::session::ConfirmAsk>,
+}
+
+/// [`run_with_output`] for a client with a UI: drive consent and
+/// confirmations the user answers.
+pub fn run_with_ui(
     client_name: &str,
     a: &Args,
     backends: Backends,
     mut hooks: RunHooks,
-    drive_consent: bool,
+    ui: AppUi,
     mut output: impl FnMut(String),
 ) -> Result<(), String> {
+    let drive_consent = ui.drive_consent;
     // Don't submit a task the client would abandon at once.
     if a.text.is_some() && a.seconds == 0 {
         return Err(TASK_TIMEOUT.into());
@@ -253,6 +262,9 @@ pub fn run_with_drive_consent(
     let t = WsTransport::connect(&a.brain, Duration::from_secs(5))?;
     let mut c = Client::new(cfg, t, backends);
     c.set_user_monitor(hooks.user_events);
+    if let Some(ask) = ui.confirm {
+        c.set_confirm_ask(ask);
+    }
     let created = c.start(Duration::from_secs(5))?;
     output(format!("session {} with {}", created.session, created.brain));
     if verified {
@@ -626,7 +638,11 @@ mod tests {
             let mut a = parse_args(&s(&["--fake", "--brain", &url, "--text", "click ok"])).unwrap();
             a.mode = mode;
             let backends = fakes::backends(None).0;
-            let _ = run_with_drive_consent("freefall-windows/0.3", &a, backends, RunHooks::fake(), consent, |_| {});
+            let ui = AppUi {
+                drive_consent: consent,
+                confirm: None,
+            };
+            let _ = run_with_ui("freefall-windows/0.3", &a, backends, RunHooks::fake(), ui, |_| {});
             brain.join().unwrap().create
         };
         let consent_of = |create: &serde_json::Value| create["data"]["drive_consent"].clone();

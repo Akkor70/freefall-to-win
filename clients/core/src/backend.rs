@@ -87,6 +87,10 @@ pub trait Input {
     fn open(&mut self, _target: &str) -> Result<&'static str, String> {
         Err("bad_command: this client cannot open apps or folders yet".into())
     }
+    /// Whether [`Input::open`] launches (capability `open`).
+    fn can_open(&self) -> bool {
+        false
+    }
 }
 
 /// Every OS seam a client needs, boxed so the session is OS-neutral.
