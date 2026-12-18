@@ -55,6 +55,15 @@ pub fn command(python: &Path, addr: SocketAddr, token: &str) -> Command {
         // A brain given an owner token serves only the app holding it.
         // The brain reads it once and removes it from its environment.
         .env(owner::TOKEN_ENV, token);
+    // No console window of its own: its output is piped to the client, and
+    // a program started from the desktop app (which has no console) would
+    // otherwise open a Command Prompt window that stops the brain if closed.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
     cmd
 }
 
