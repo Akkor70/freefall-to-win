@@ -297,6 +297,41 @@ impl Input for WinInput {
         self.held.names()
     }
 
+    /// ShellExecuteW "open" on what `launch::classify` allows: an app by its
+    /// bare name, a folder, or a web link. No input events.
+    fn open(&mut self, target: &str) -> Result<&'static str, String> {
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        use windows::core::{PCWSTR, w};
+
+        let profile = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from);
+        let what = match crate::launch::classify(target, profile.as_deref(), &|p| p.is_dir())? {
+            crate::launch::Launch::Url(u) | crate::launch::Launch::App(u) => u,
+            crate::launch::Launch::Folder(p) => p.to_string_lossy().into_owned(),
+        };
+        let file: Vec<u16> = what.encode_utf16().chain(Some(0)).collect();
+        // SAFETY: the strings outlive the call; no parameters are passed.
+        let h = unsafe {
+            ShellExecuteW(
+                None,
+                w!("open"),
+                PCWSTR(file.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        // ShellExecuteW reports success with a value above 32.
+        if h.0 as usize > 32 {
+            Ok("shell-open")
+        } else {
+            Err(format!(
+                "open_failed: Windows could not open {what:?} (code {})",
+                h.0 as usize
+            ))
+        }
+    }
+
     fn release_all(&mut self) -> Result<Vec<String>, String> {
         self.release_with(keys::release_records)
     }
