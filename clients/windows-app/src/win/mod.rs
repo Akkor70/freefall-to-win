@@ -274,7 +274,16 @@ fn start() -> Result<i32, String> {
         // Saved keys go into this process's environment before any brain
         // starts, so the brain reads them as it reads the shell's.
         let loaded = creds::load_into_env();
-        // The planner that goes with the last key saved.
+        // The planner that goes with the last key saved; with none chosen
+        // yet, the one of the first saved key (a key saved before the app
+        // remembered planners).
+        let mut settings = settings;
+        if settings.planner.is_empty()
+            && let Some(first) = loaded.first()
+            && let Some((_, _, planner)) = keys::PROVIDERS.iter().find(|(_, v, _)| v == first)
+        {
+            settings.planner = planner.to_string();
+        }
         if !settings.planner.is_empty() {
             creds::set_env(keys::PLANNER_ENV, &settings.planner);
         }
