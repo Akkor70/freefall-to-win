@@ -265,3 +265,42 @@ on every pull request, with Python 3.13 as the host.
 ```
 pwsh clients/windows/packaging/build-msi.ps1 -HostPython python
 ```
+
+## The desktop app (Freefall.exe)
+
+`clients/windows-app` builds `Freefall.exe`, the Windows counterpart of the
+Mac app's menu bar item. The MSI installs it next to `freefall-windows.exe`
+and adds a Start menu entry, **Freefall App**.
+
+- An icon in the notification area: click it, or press Ctrl+Space (set
+  `hotkey` in `~/.freefall/windows-app.json`), to open the task window.
+- The task window: what to do, the mode (dry run, guide, background), and
+  the app Private mode binds to (needed for background). Run and Stop;
+  replies and results show below. Closing the window keeps Freefall in the
+  notification area; Quit is in the icon's right-click menu.
+- Before the first frame a Yes/No dialog names every service that receives
+  the screen, the same consent gate as the terminal client
+  (`~/.freefall/client-consent.json`).
+- It starts the bundled brain once and keeps it for the next tasks; Quit
+  stops it.
+- Each task runs `freefall_windows::run_session`, the same session as the
+  terminal client: same backends, safety rules and Esc twice. Stop reports
+  Esc twice to that session.
+
+- Model keys: pick the provider, paste the key, Save key. It is kept in
+  Windows Credential Manager (`Freefall/OPENROUTER_API_KEY` and so on),
+  never in a file, and given to the brain as the environment variable it
+  already reads. Saving stops a brain the app started, so the next task
+  starts one that sees the key. The key saved also picks the model
+  (`FREEFALL_PROVIDER`, the brain's default for that provider, e.g.
+  `anthropic:claude-haiku-5-5` for an Anthropic key).
+- Drive mode (the app only): before every drive task a dialog names the
+  request and asks for a yes; only then does `session.create` carry
+  `drive_consent: true` (`runner::run_with_ui`). Esc twice and Stop end
+  everything, and user input takes over. The headless binaries still
+  refuse drive.
+- Confirmations: when the brain asks before a step (a send, a delete, a
+  key press on an element it cannot see), a Yes/No dialog names the step,
+  No by default. The terminal client still denies them all.
+
+Voice (push to talk) and the on-screen companion overlay are next.

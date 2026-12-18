@@ -202,9 +202,34 @@ pub fn run_with_output(
     client_name: &str,
     a: &Args,
     backends: Backends,
+    hooks: RunHooks,
+    output: impl FnMut(String),
+) -> Result<(), String> {
+    run_with_ui(client_name, a, backends, hooks, AppUi::default(), output)
+}
+
+/// What a client with a UI adds (the Windows desktop app).
+#[derive(Default)]
+pub struct AppUi {
+    /// The user's yes to Freefall moving the pointer and typing, asked just
+    /// before this run. It counts only for a drive-mode run; `parse_args`
+    /// still refuses drive for the headless binaries.
+    pub drive_consent: bool,
+    /// Asks the user about each confirmation; None denies them all.
+    pub confirm: Option<crate::session::ConfirmAsk>,
+}
+
+/// [`run_with_output`] for a client with a UI: drive consent and
+/// confirmations the user answers.
+pub fn run_with_ui(
+    client_name: &str,
+    a: &Args,
+    backends: Backends,
     mut hooks: RunHooks,
+    ui: AppUi,
     mut output: impl FnMut(String),
 ) -> Result<(), String> {
+    let drive_consent = ui.drive_consent;
     // Don't submit a task the client would abandon at once.
     if a.text.is_some() && a.seconds == 0 {
         return Err(TASK_TIMEOUT.into());
@@ -215,6 +240,7 @@ pub fn run_with_output(
     cfg.owner_token = hooks.owner_token.clone().or_else(|| owner::from_env(&a.brain));
     let verified = cfg.owner_token.is_some();
     cfg.mode = a.mode;
+    cfg.drive_consent = drive_consent && a.mode == Mode::Drive;
     if let Some(name) = &a.private {
         // Select once. Capture still checks the bound instance on every frame.
         let display = if cfg.platform.as_deref() == Some("windows") {
@@ -236,6 +262,9 @@ pub fn run_with_output(
     let t = WsTransport::connect(&a.brain, Duration::from_secs(5))?;
     let mut c = Client::new(cfg, t, backends);
     c.set_user_monitor(hooks.user_events);
+    if let Some(ask) = ui.confirm {
+        c.set_confirm_ask(ask);
+    }
     let created = c.start(Duration::from_secs(5))?;
     output(format!("session {} with {}", created.session, created.brain));
     if verified {
@@ -270,7 +299,12 @@ pub fn run_with_output(
     }
     c.send_text(text)?;
     let start = Instant::now();
-    let outcome = wait_for_task(&mut c, Duration::from_secs(a.seconds), || start.elapsed());
+    let outcome = wait_for_task(
+        &mut c,
+        Duration::from_secs(a.seconds),
+        || start.elapsed(),
+        &mut |line| output(format!("log: {line}")),
+    );
     // Exit: let go of anything the agent still holds (the Drop does it too,
     // for error paths; this one reports what was released).
     let released = c.release_input();
@@ -303,6 +337,20 @@ pub fn run_with_output(
     outcome
 }
 
+/// The log lines worth showing while the task runs (the command lines and
+/// the Esc presses seen), taken out of the session log in order.
+fn live_lines<T: Transport>(c: &mut Client<T>, live: &mut dyn FnMut(String)) {
+    let mut rest = Vec::with_capacity(c.log.len());
+    for line in c.log.drain(..) {
+        if line.starts_with("cmd ") || line.starts_with("esc: ") {
+            live(line);
+        } else {
+            rest.push(line);
+        }
+    }
+    c.log = rest;
+}
+
 /// Session log lines for the terminal, each with `prefix`. A run whose
 /// target stays hidden logs the same refusal on every capture, so repeats
 /// in a row print once with a count.
@@ -330,9 +378,12 @@ fn wait_for_task<T: Transport>(
     c: &mut Client<T>,
     budget: Duration,
     mut elapsed: impl FnMut() -> Duration,
+    live: &mut dyn FnMut(String),
 ) -> Result<(), String> {
     let mut last_frame = Duration::ZERO;
     loop {
+        // Each command line and each Esc as it happens, not after the task.
+        live_lines(c, live);
         let remaining = budget.saturating_sub(elapsed());
         if remaining.is_zero() {
             break;
@@ -342,6 +393,7 @@ fn wait_for_task<T: Transport>(
             return Ok(());
         }
         let event = c.pump(remaining.min(Duration::from_millis(100)))?;
+        live_lines(c, live);
         if c.stopped() {
             return Ok(()); // Esc twice while a batch ran
         }
@@ -513,6 +565,8 @@ mod tests {
     struct Received {
         frames: usize,
         kinds: Vec<String>,
+        /// The session.create message.
+        create: serde_json::Value,
     }
 
     /// A WebSocket brain on a free loopback port that answers
@@ -530,6 +584,7 @@ mod tests {
             let mut got = Received {
                 frames: 0,
                 kinds: Vec::new(),
+                create: serde_json::Value::Null,
             };
             while let Ok(msg) = ws.read() {
                 match msg {
@@ -537,6 +592,9 @@ mod tests {
                     Message::Text(text) => {
                         let v: serde_json::Value = serde_json::from_str(&text).unwrap();
                         let kind = v["type"].as_str().unwrap_or_default().to_string();
+                        if kind == ev::SESSION_CREATE {
+                            got.create = v.clone();
+                        }
                         let reply = match kind.as_str() {
                             ev::SESSION_CREATE => Some(encode(ev::SESSION_CREATED, Some("s_1"), 0.0, 1, &created)),
                             ev::INPUT_TEXT_APPEND => {
@@ -594,6 +652,31 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("freefall-runner-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir.join(consent::FILE)
+    }
+
+    #[test]
+    fn drive_consent_reaches_the_session_only_for_drive() {
+        let run = |mode: Mode, consent: bool| {
+            let (url, brain) = stub_brain(anthropic_brain());
+            let mut a = parse_args(&s(&["--fake", "--brain", &url, "--text", "click ok"])).unwrap();
+            a.mode = mode;
+            let backends = fakes::backends(None).0;
+            let ui = AppUi {
+                drive_consent: consent,
+                confirm: None,
+            };
+            let _ = run_with_ui("freefall-windows/0.3", &a, backends, RunHooks::fake(), ui, |_| {});
+            brain.join().unwrap().create
+        };
+        let consent_of = |create: &serde_json::Value| create["data"]["drive_consent"].clone();
+        assert_eq!(consent_of(&run(Mode::Drive, true)), serde_json::json!(true));
+        assert_eq!(consent_of(&run(Mode::Drive, false)), serde_json::json!(false));
+        let dry = run(Mode::DryRun, true);
+        assert_ne!(
+            consent_of(&dry),
+            serde_json::json!(true),
+            "a yes counts only for drive: {dry}"
+        );
     }
 
     #[test]
@@ -703,7 +786,7 @@ mod tests {
             // loop waits out the whole budget and says "timed out".
             let budget = Duration::from_secs(30);
             let mut clock = [0, 0, 0, 0].into_iter().map(Duration::from_secs);
-            let outcome = wait_for_task(&mut c, budget, || clock.next().unwrap_or(budget));
+            let outcome = wait_for_task(&mut c, budget, || clock.next().unwrap_or(budget), &mut |_| {});
             assert_eq!(outcome, Err(message.to_string()), "{client} {code}");
         }
     }
@@ -739,7 +822,7 @@ mod tests {
             // The first read reaches the one-second refresh boundary.
             let budget = Duration::from_secs(seconds);
             let mut clock = [0, 1, 1, 1].into_iter().map(Duration::from_secs);
-            let outcome = wait_for_task(&mut c, budget, || clock.next().unwrap_or(budget));
+            let outcome = wait_for_task(&mut c, budget, || clock.next().unwrap_or(budget), &mut |_| {});
             assert_eq!(outcome, expected);
             assert_eq!(*h.grabs.borrow(), frames);
             assert_eq!(h.ax_reads.borrow().len(), frames as usize);

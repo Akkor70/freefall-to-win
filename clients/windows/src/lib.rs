@@ -25,6 +25,7 @@ pub mod brain;
 pub mod frame;
 pub mod hooks;
 pub mod keys;
+pub mod launch;
 pub mod uia;
 pub mod winlist;
 
@@ -130,8 +131,26 @@ pub fn explain(error: String) -> String {
     }
 }
 
-#[cfg(windows)]
 fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Result<(), String> {
+    let gate = Gate::terminal(a.yes).sharing(disclosure(a));
+    run_session(a, owner_token, gate, runner::AppUi::default(), Vec::new, output)
+}
+
+/// One real session with the Windows backends: what the terminal client and
+/// the desktop app (`freefall-windows-app`) both run. `consent` asks before
+/// the first frame; `extra_events` adds user events to the hook monitor's
+/// (the app's Stop button reports Esc twice through it). `ui`: the app's
+/// drive consent and confirmation dialogs (the terminal client has neither:
+/// no drive, every confirmation denied).
+#[cfg(windows)]
+pub fn run_session(
+    a: &Args,
+    owner_token: Option<String>,
+    consent: Gate,
+    ui: runner::AppUi,
+    mut extra_events: impl FnMut() -> Vec<freefall_client_core::safety::UserEvent> + 'static,
+    output: impl FnMut(String),
+) -> Result<(), String> {
     win::init()?;
     let target = a.private.as_deref().map(win::find_target).transpose()?;
     let backends = win::backends(target, a.mode == freefall_client_core::protocol::Mode::Background)?;
@@ -140,20 +159,31 @@ fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Re
         // Unused without --private (full screen binds nothing).
         target: target.unwrap_or(FAKE_TARGET),
         // The session owns the monitor; the hooks come off when it ends.
-        user_events: Box::new(move || monitor.drain()),
-        // What is shared, printed once the user said yes.
-        consent: Some(Gate::terminal(a.yes).sharing(disclosure(a))),
+        user_events: Box::new(move || {
+            let mut events = monitor.drain();
+            events.extend(extra_events());
+            events
+        }),
+        // What is shared, said once the user said yes.
+        consent: Some(consent),
         owner_token,
     };
-    runner::run_with_output(CLIENT_NAME, a, backends, hooks, output)
+    runner::run_with_ui(CLIENT_NAME, a, backends, hooks, ui, output)
 }
 
 #[cfg(not(windows))]
-fn real(a: &Args, owner_token: Option<String>, _: impl FnMut(String)) -> Result<(), String> {
+pub fn run_session(
+    _: &Args,
+    owner_token: Option<String>,
+    consent: Gate,
+    _ui: runner::AppUi,
+    extra_events: impl FnMut() -> Vec<freefall_client_core::safety::UserEvent> + 'static,
+    _: impl FnMut(String),
+) -> Result<(), String> {
     let _ = RunHooks {
         target: FAKE_TARGET,
-        user_events: Box::new(Vec::new),
-        consent: Some(Gate::terminal(a.yes)),
+        user_events: Box::new(extra_events),
+        consent: Some(consent),
         owner_token,
     };
     Err("the real Windows backends run on Windows only; use --fake here".into())
