@@ -31,7 +31,10 @@ fn now() -> f64 {
 /// Esc pressed twice, now, on the monitor's clock: what the desktop app's
 /// Stop button reports, so it stops a session exactly as the keys do.
 pub fn stop_events() -> [UserEvent; 2] {
-    crate::hooks::hooks_lost(now())
+    crate::hooks::hooks_lost(now()).map(|e| UserEvent {
+        tag: freefall_client_core::safety::STOP_TAG,
+        ..e
+    })
 }
 
 /// Key or button presses and scrolls by the user (not the agent's own

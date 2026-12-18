@@ -1016,7 +1016,9 @@ fn background_off_target_window_refusals_get_distinct_local_hints() {
             format!("p2: {pointer}")
         ]
     );
-    assert!(c.log.is_empty() && c.said.is_empty());
+    // The hints stay out of the log, which names only the commands.
+    assert!(c.log.iter().all(|l| l.starts_with("cmd ")), "{:?}", c.log);
+    assert!(c.said.is_empty());
     assert_eq!(h.posted.borrow().len(), 1);
     assert_eq!(h.released.borrow().len(), 4);
 }
@@ -1065,4 +1067,17 @@ fn off_target_window_hints_stay_gated_to_exact_windows_background_post_failures(
     );
     assert_eq!(r[0]["error"], "no_target_app");
     assert!(c.refusal_hints().next().is_none());
+}
+
+#[test]
+fn the_local_log_names_each_command_but_never_typed_text() {
+    assert_eq!(freefall_client_core::session::shown_line("press win"), "press win");
+    assert_eq!(
+        freefall_client_core::session::shown_line(r#"type "hunter2 secret""#),
+        "type (14 characters)"
+    );
+    assert_eq!(
+        freefall_client_core::session::shown_line(" open \"notepad\" "),
+        "open \"notepad\""
+    );
 }

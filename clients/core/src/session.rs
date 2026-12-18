@@ -85,6 +85,15 @@ fn another_freefall(error: String) -> String {
 /// Drains the user's input since the last call (the OS monitor).
 pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
 
+/// A command line for the local log: what `type` would type is left out.
+pub fn shown_line(line: &str) -> String {
+    let line = line.trim();
+    match line.split_once(char::is_whitespace) {
+        Some(("type", text)) => format!("type ({} characters)", text.trim().trim_matches('"').chars().count()),
+        _ => line.chars().take(200).collect(),
+    }
+}
+
 /// Asks the user about one confirmation (the brain's summary of the step,
 /// such as "press return (the focused element is unknown)"); true is a yes.
 /// A client with a UI sets it; without one, `ClientConfig::confirm` decides.
@@ -434,6 +443,12 @@ impl<T: Transport> Client<T> {
             BrainEvent::Say(s) => self.said.push(s.text.clone()),
             BrainEvent::Error(e) => self.log.push(format!("brain error {}: {}", e.code, e.message)),
             BrainEvent::Commands(c) => {
+                // Local only: which line each command id is, typed text left out.
+                self.log.extend(
+                    c.cmds
+                        .iter()
+                        .map(|w| format!("cmd {}: {}", w.cmd_id, shown_line(&w.line))),
+                );
                 self.queue.extend(c.cmds.iter().cloned());
                 self.run_queue()?;
             }
@@ -750,6 +765,12 @@ impl<T: Transport> Client<T> {
         let interrupts = !matches!(self.cfg.mode, Mode::Background | Mode::Guide);
         let busy = interrupts && (!self.queue.is_empty() || !self.b.input.held().is_empty());
         let d = self.arbiter.observe(e, busy);
+        if matches!(e.kind, crate::safety::UserEventKind::KeyDown { escape: true }) && e.tag != safety::EVENT_TAG {
+            // Local only: where each Esc came from (0: a key, or the hooks lost;
+            // STOP_TAG: the app's Stop button), to explain an unexpected stop.
+            self.log
+                .push(format!("esc: tag {:#x} at {:.2}s -> {:?}", e.tag, e.t, d));
+        }
         let scope = match d {
             Decision::Ignore => return Ok(d),
             Decision::Interrupt => NackScope::UserInput,

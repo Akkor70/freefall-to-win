@@ -7,6 +7,9 @@ use crate::protocol::Mode;
 /// Tag put on every input event the agent posts, so the monitor can tell agent
 /// input from the user's. Same value as the Python core and the Swift client.
 pub const EVENT_TAG: i64 = 0x05C7_D1FE;
+/// The tag of the Esc presses a client's Stop button reports (not input
+/// anyone typed), so a log can tell a Stop from the keys.
+pub const STOP_TAG: i64 = 0x5_70B;
 
 #[derive(Debug, Clone, Default)]
 pub struct KillSwitch {
